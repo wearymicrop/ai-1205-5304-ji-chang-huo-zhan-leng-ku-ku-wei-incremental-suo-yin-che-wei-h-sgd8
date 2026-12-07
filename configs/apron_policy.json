@@ -11,5 +11,14 @@
     "CHILLED_2_8C": [1.5, 8.5],
     "PHARMA_15_25C": [14.0, 25.5]
   },
+  "substitute_temp_tolerance_c": 3.0,
+  "zone_substitution_map": {
+    "FROZEN_-18C": [],
+    "CHILLED_2_8C": ["FROZEN_-18C", "PHARMA_15_25C"],
+    "PHARMA_15_25C": ["CHILLED_2_8C"]
+  },
+  "substitute_base_penalty": 0.4,
+  "substitute_deviation_penalty_per_c": 0.12,
+  "substitute_max_penalty": 0.85,
   "epoch_ring_capacity": 64
 }

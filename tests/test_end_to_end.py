@@ -129,6 +129,75 @@ class TestColdBayEndToEnd(unittest.TestCase):
         self.assertEqual(st_400, 400)
         self.assertEqual(b_400["error"], "BAD_PAYLOAD")
 
+    def test_http_server_urgent_substitute_search_partitions_hits(self) -> None:
+        """Verify urgent opt-in search returns strict primary hits plus separate substitute hits."""
+        router = create_app(self.db_path, self.policy_path)
+        cross_zone_events = [
+            {
+                "seq_no": 30,
+                "bay_id": "PEK-F11",
+                "corridor": "PEK-FRA",
+                "thermal_zone": "FROZEN_-18C",
+                "op_kind": "BAY_OPEN",
+                "measured_temp_c": 2.6,
+                "capacity_kg": 4800.0,
+                "valid_from": "2026-06-01T00:00:00Z",
+                "valid_until": "2026-12-31T00:00:00Z",
+                "capabilities": ["active_container", "pharma_gdp"],
+            },
+            {
+                "seq_no": 31,
+                "bay_id": "PEK-P12",
+                "corridor": "PEK-FRA",
+                "thermal_zone": "PHARMA_15_25C",
+                "op_kind": "BAY_OPEN",
+                "measured_temp_c": 6.0,
+                "capacity_kg": 4600.0,
+                "valid_from": "2026-06-01T00:00:00Z",
+                "valid_until": "2026-12-31T00:00:00Z",
+                "capabilities": ["active_container", "pharma_gdp"],
+            },
+        ]
+        router.wb.ingest_and_publish(
+            cross_zone_events, "2026-06-01T00:00:00Z", "2026-12-31T00:00:00Z"
+        )
+        # Strict query (no substitution flags) at a capacity only cross-zone bays satisfy.
+        st_strict, strict = router.dispatch(
+            "POST",
+            "/api/search",
+            {
+                "corridor": "PEK-FRA",
+                "thermal_zone": "CHILLED_2_8C",
+                "target_temp_c": 4.0,
+                "min_capacity_kg": 4500.0,
+                "probe_utc": "2026-07-15T10:00:00Z",
+                "required_capabilities": ["pharma_gdp"],
+            },
+        )
+        self.assertEqual(st_strict, 200)
+        self.assertEqual(strict["status_code"], "EMPTY_HIT_SET")
+        self.assertEqual(strict["hits"], [])
+
+        st_sub, sub = router.dispatch(
+            "POST",
+            "/api/search",
+            {
+                "corridor": "PEK-FRA",
+                "thermal_zone": "CHILLED_2_8C",
+                "target_temp_c": 4.0,
+                "min_capacity_kg": 4500.0,
+                "probe_utc": "2026-07-15T10:00:00Z",
+                "required_capabilities": ["pharma_gdp"],
+                "urgent": True,
+                "allow_substitution": True,
+            },
+        )
+        self.assertEqual(st_sub, 200)
+        self.assertEqual(sub["status_code"], "SUBSTITUTE_ONLY")
+        self.assertEqual({h["bay_id"] for h in sub["substitute_hits"]}, {"PEK-F11", "PEK-P12"})
+        self.assertTrue(all(h["downweight_reason"] for h in sub["substitute_hits"]))
+        self.assertTrue(all(h["target_zone"] == "CHILLED_2_8C" for h in sub["substitute_hits"]))
+
     def test_sample_faults_and_degraded_data_execute_cleanly(self) -> None:
         """Verify sample_data chiller_faults.json and degraded_stream.json execute cleanly."""
         base = Path(__file__).resolve().parents[1] / "sample_data"

@@ -17,7 +17,7 @@
 | 冷库变更流规整 (`cargo_bay_stream`) | 规整变更流 UTC 时窗并隔离异常记录 | `POST /api/stream/ingest` | `src/cold_bay_index/cargo_bay_stream/stream_normalizer.py` `src/cold_bay_index/cargo_bay_stream/contracts.py` `src/cold_bay_index/cargo_bay_stream/service.py` | `tests/test_cargo_bay_stream.py` |
 | 航线倒排索引段 (`thermal_inverted_seg`) | 构建不可变元组倒排段与墓碑剔除 | `POST /api/epoch/publish` | `src/cold_bay_index/thermal_inverted_seg/posting_segment.py` `src/cold_bay_index/thermal_inverted_seg/contracts.py` `src/cold_bay_index/thermal_inverted_seg/service.py` | `tests/test_thermal_inverted_seg.py` |
 | 货站世代指针环 (`apron_epoch_ring`) | 原子推进发布世代并校验时窗与乐观锁 | `GET /api/epoch/head` | `src/cold_bay_index/apron_epoch_ring/epoch_pointer.py` `src/cold_bay_index/apron_epoch_ring/contracts.py` `src/cold_bay_index/apron_epoch_ring/service.py` | `tests/test_apron_epoch_ring.py` |
-| 冷库位检索器 (`cold_slot_searcher`) | 执行 RRF+IPS 去偏排序与批不变性评分 | `POST /api/search` | `src/cold_bay_index/cold_slot_searcher/rank_calibrator.py` `src/cold_bay_index/cold_slot_searcher/contracts.py` `src/cold_bay_index/cold_slot_searcher/service.py` | `tests/test_cold_slot_searcher.py` |
+| 冷库位检索器 (`cold_slot_searcher`) | 执行 RRF+IPS 去偏排序、批不变性评分与急单替代库位独立排位 | `POST /api/search` | `src/cold_bay_index/cold_slot_searcher/rank_calibrator.py` `src/cold_bay_index/cold_slot_searcher/contracts.py` `src/cold_bay_index/cold_slot_searcher/service.py` | `tests/test_cold_slot_searcher.py` `tests/test_substitute_slot_search.py` |
 | 制冷故障撤位 (`chiller_fault_revoke`) | 识别温控超限告警、撤位回滚并清缓存 | `POST /api/chiller/revoke` | `src/cold_bay_index/chiller_fault_revoke/fault_rollback.py` `src/cold_bay_index/chiller_fault_revoke/contracts.py` `src/cold_bay_index/chiller_fault_revoke/service.py` | `tests/test_chiller_fault_revoke.py` |
 | 僵尸库位清扫 (`ghost_bay_sweeper`) | 对账倒排段与库位注册表清零僵尸库位 | `POST /api/sweeper/run` | `src/cold_bay_index/ghost_bay_sweeper/sweeper_reconcile.py` `src/cold_bay_index/ghost_bay_sweeper/contracts.py` `src/cold_bay_index/ghost_bay_sweeper/service.py` | `tests/test_ghost_bay_sweeper.py` |
 | 货站索引台账 (`apron_index_ledger`) | 记录发布快照与回滚凭证并审计不变量 | `GET /api/ledger` | `src/cold_bay_index/apron_index_ledger/ledger_verifier.py` `src/cold_bay_index/apron_index_ledger/contracts.py` `src/cold_bay_index/apron_index_ledger/service.py` | `tests/test_apron_index_ledger.py` |
@@ -36,11 +36,13 @@
 | 多路异构分数融合与位置纠偏 | BM25 分数与温区概率量纲差异及首屏曝光偏置；直觉处理易导致：BM25 放大后淹没温区契合度且尾部库位被压制 | RRF 秩融合 + IPS 逆倾向加权纠偏，缩放常数倍不改排序 | `src/cold_bay_index/cold_slot_searcher/rank_calibrator.py:52` | `tests/test_cold_slot_searcher.py::TestColdSlotSearcher::test_rrf_ips_scale_invariant_and_position_debiased` |
 | 单条与拼批推理结果一致性 | 拼批动态 Padding 后同一查询得分漂移或泄漏；直觉处理易导致：Padding 值参与最大值平移或分母求和 | 仅在 `mask == 1` 有效位置计算 Softmax，全掩码行安全置零 | `src/cold_bay_index/cold_slot_searcher/rank_calibrator.py:148` | `tests/test_cold_slot_searcher.py::TestColdSlotSearcher::test_batch_invariance_with_dynamic_padding_masks` |
 | 版本与参数变更缓存自动失效 | 制冷告警撤位或世代回滚后命中旧版查询缓存；直觉处理易导致：已撤位冷库位继续被陈旧缓存返回给调度端 | 绑定 `epoch_id + segment_digest + tombstone_digest + policy_digest` 清理旧缓存 | `src/cold_bay_index/chiller_fault_revoke/fault_rollback.py:67` | `tests/test_chiller_fault_revoke.py::TestChillerFaultRevoke::test_consecutive_excursion_triggers_revocation_and_invalidates_cache` |
+| 急单近温替代库位误配 | 找不到完全匹配库位时直接拒单会漏掉有余量的近温库，放宽又可能错配；直觉处理易导致：跨温区位混入主结果、替代位与正选位混排、规则更新后旧缓存串用新口径 | 主结果只收目标温区且资质齐全；替代需 `urgent + allow_substitution` 双开关，先按温区兼容性图与温差容限筛选、再在替代种群内独立排位并逐条记录降权原因；容限与规则纳入 `policy_digest`，摘要变化即未命中并清理旧缓存 | `src/cold_bay_index/cold_slot_searcher/rank_calibrator.py` `src/cold_bay_index/cold_slot_searcher/service.py` | `tests/test_substitute_slot_search.py::TestSubstituteSlotSearch::test_urgent_opt_in_returns_compatible_substitutes_ranked_separately` |
 
 ## 4. 核心不变式与一致性约束
 
 - 零僵尸守恒：任意已发布世代经 `ghost_bay_sweeper` 核验，`indexed_live_bays` 中不得包含任何 `REVOKED` 或超出 `valid_until` 的库位（`ghost_count == 0`）。
 - 批不变性与缓存一致性：`batch=1` 与混长动态 Padding 批推理最大绝对误差 `< 1e-6`，且撤位切代后 `search_cache` 中不存在 `cache_digest != head.combined_digest` 的陈旧条目。
+- 替代位隔离不变量：`hits`（主结果）与 `substitute_hits`（替代结果）库位集合互不相交；主结果库位温区恒等于查询目标温区且必备资质齐全；替代位仅在双开关开启、温区兼容且温差不超过容限时出现，每条均带非空 `downweight_reason`。温差容限或替代规则变更必然改变 `policy_digest`，同一查询按新口径重算且不命中旧缓存。
 
 ## 5. 运行边界与非目标范围
 

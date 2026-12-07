@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import tempfile
@@ -203,6 +204,93 @@ def execute_degraded_flow(wb: ColdBayWorkbench) -> dict[str, Any]:
     }
 
 
+def execute_substitute_flow(wb: ColdBayWorkbench) -> dict[str, Any]:
+    """Demo urgent-order substitution: strict reject, opt-in substitute, and rule-update recalc."""
+    wb.ensure_baseline_epoch()
+    # Publish a second epoch containing cross-zone near-temperature bays in PEK-FRA.
+    cross_zone_events = [
+        {
+            "seq_no": 20,
+            "bay_id": "PEK-F11",
+            "corridor": "PEK-FRA",
+            "thermal_zone": "FROZEN_-18C",
+            "op_kind": "BAY_OPEN",
+            "measured_temp_c": 2.4,
+            "capacity_kg": 4800.0,
+            "valid_from": "2026-06-01T00:00:00Z",
+            "valid_until": "2026-12-31T00:00:00Z",
+            "capabilities": ["active_container", "pharma_gdp"],
+        },
+        {
+            "seq_no": 21,
+            "bay_id": "PEK-P12",
+            "corridor": "PEK-FRA",
+            "thermal_zone": "PHARMA_15_25C",
+            "op_kind": "BAY_OPEN",
+            "measured_temp_c": 5.9,
+            "capacity_kg": 4600.0,
+            "valid_from": "2026-06-01T00:00:00Z",
+            "valid_until": "2026-12-31T00:00:00Z",
+            "capabilities": ["active_container", "pharma_gdp"],
+        },
+        {
+            "seq_no": 22,
+            "bay_id": "PEK-P13",
+            "corridor": "PEK-FRA",
+            "thermal_zone": "PHARMA_15_25C",
+            "op_kind": "BAY_OPEN",
+            "measured_temp_c": 9.4,
+            "capacity_kg": 4550.0,
+            "valid_from": "2026-06-01T00:00:00Z",
+            "valid_until": "2026-12-31T00:00:00Z",
+            "capabilities": ["active_container", "pharma_gdp"],
+        },
+    ]
+    wb.ingest_and_publish(
+        cross_zone_events,
+        active_from="2026-06-01T00:00:00Z",
+        active_to="2026-12-31T00:00:00Z",
+    )
+
+    urgent_query = SlotQuerySpec(
+        query_id="q-urgent-sub",
+        corridor="PEK-FRA",
+        thermal_zone="CHILLED_2_8C",
+        target_temp_c=4.0,
+        min_capacity_kg=4300.0,  # excludes every exact-zone baseline bay, cross-zone bays still qualify
+        probe_utc="2026-07-15T10:00:00Z",
+        required_capabilities=("pharma_gdp",),
+        urgent=True,
+        allow_substitution=False,
+    )
+    rejected = wb.searcher.search(urgent_query)
+
+    opted_in = dataclasses.replace(urgent_query, allow_substitution=True)
+    substituted = wb.searcher.search(opted_in)
+    first_digest = substituted.cache_digest
+
+    # Widen the temperature tolerance: the same query must be recalculated under the new
+    # policy, producing a different cache digest with no stale-cache hit. The epoch ring
+    # owns the combined digest (it folds in policy_digest), so rebuild it over the same DB.
+    widened_policy = dataclasses.replace(wb.policy, substitute_temp_tolerance_c=6.0)
+    widened_ring = ApronEpochRingService(wb.db, wb.seg_svc, widened_policy)
+    recalc_searcher = ColdSlotSearcherService(wb.db, widened_ring, widened_policy)
+    recalculated = recalc_searcher.search(opted_in, use_cache=True)
+
+    stale_rows = wb.db.query_one_tuple(
+        "SELECT COUNT(*) FROM search_cache WHERE cache_digest != ?",
+        (recalculated.cache_digest,),
+    )
+    return {
+        "scenario": "substitute",
+        "strict_reject": rejected.to_dict(),
+        "opt_in_substitute": substituted.to_dict(),
+        "recalculated_after_rule_update": recalculated.to_dict(),
+        "digest_changed_on_rule_update": first_digest != recalculated.cache_digest,
+        "stale_cache_rows_after_recalc": int(stale_rows[0]) if stale_rows else 0,
+    }
+
+
 def make_cli_parser() -> argparse.ArgumentParser:
     """Create CLI argument parser for cold_bay_index."""
     parser = argparse.ArgumentParser(prog="cold-bay-index", description="Airport cold bay index CLI")
@@ -219,6 +307,15 @@ def make_cli_parser() -> argparse.ArgumentParser:
     sr.add_argument("--temp-c", type=float, default=4.0)
     sr.add_argument("--min-kg", type=float, default=1000.0)
     sr.add_argument("--probe-utc", default="2026-07-15T10:00:00Z")
+    sr.add_argument("--caps", nargs="*", default=(), help="Required capability terms")
+    sr.add_argument("--urgent", action="store_true", help="Mark the order urgent")
+    sr.add_argument(
+        "--allow-substitution",
+        action="store_true",
+        help="Permit compatible near-temperature substitute zones for an urgent order",
+    )
+
+    sub.add_parser("substitute", help="Demo urgent-order substitute slot ranking and cache recalculation")
 
     rv = sub.add_parser("revoke", help="Revoke one or more cold bays due to chiller fault")
     rv.add_argument("--chiller", default="CHILLER-A1")
@@ -256,9 +353,14 @@ def _run_subcmd(args: argparse.Namespace, wb: ColdBayWorkbench) -> int:
                 target_temp_c=args.temp_c,
                 min_capacity_kg=args.min_kg,
                 probe_utc=args.probe_utc,
+                required_capabilities=tuple(args.caps),
+                urgent=bool(args.urgent),
+                allow_substitution=bool(args.allow_substitution),
             )
         )
         payload = res.to_dict()
+    elif args.subcmd == "substitute":
+        payload = execute_substitute_flow(wb)
     elif args.subcmd == "revoke":
         wb.ensure_baseline_epoch()
         voucher = wb.revoker.revoke_bays(args.chiller, args.fault_code, args.bays)

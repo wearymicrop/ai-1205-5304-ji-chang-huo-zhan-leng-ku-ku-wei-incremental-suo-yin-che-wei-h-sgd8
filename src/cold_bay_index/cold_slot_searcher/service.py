@@ -8,12 +8,12 @@ from typing import Sequence
 from cold_bay_index.apron_epoch_ring.service import ApronEpochRingService
 from cold_bay_index.core.epoch_db import ApronPolicy, EpochDatabase, hash_canonical_json, utc_stamp_now
 
-from .contracts import BatchSearchOutput, IRMetricReport, RankedBayHit, SlotQuerySpec
+from .contracts import BatchSearchOutput, IRMetricReport, RankedBayHit, SlotQuerySpec, SubstituteBayHit
 from .rank_calibrator import (
     evaluate_ir_metrics,
     fuse_rrf_with_ips,
+    partition_and_score,
     score_batch_with_masks,
-    score_single_query,
 )
 
 
@@ -36,7 +36,12 @@ class ColdSlotSearcherService:
         historical_positions: dict[str, int] | None = None,
         use_cache: bool = True,
     ) -> BatchSearchOutput:
-        """Search the currently PUBLISHED epoch segments with digest-keyed query caching."""
+        """Search the currently PUBLISHED epoch segments with digest-keyed query caching.
+
+        The cache digest binds epoch_id + segment/tombstone digests + the full policy
+        digest (including temperature tolerance and substitution rules). Any rule update
+        therefore changes the digest: old rows never match, and are purged on the miss.
+        """
         head = self._ring.get_head()
         epoch_id = head.head_epoch.epoch_id
         cache_digest = head.combined_digest
@@ -56,35 +61,42 @@ class ColdSlotSearcherService:
             )
             if cached is not None:
                 data = json.loads(str(cached[0]))
-                return BatchSearchOutput(
-                    query_id=data["query_id"],
-                    epoch_id=int(data["epoch_id"]),
-                    cache_digest=data["cache_digest"],
-                    cache_hit=True,
-                    status_code=data["status_code"],
-                    hits=tuple(RankedBayHit(**h) for h in data["hits"]),
-                )
+                return self._deserialize_output(data, cache_hit=True)
+            # Rule/epoch updates change the digest; remove rows that can never be current.
+            self._db.run_dml(
+                "DELETE FROM search_cache WHERE cache_digest != ?",
+                (cache_digest,),
+            )
 
         segments = self._ring.load_segments(epoch_id)
         seg = segments.get(query.corridor.upper())
-        hits = score_single_query(
+        primary_hits, substitute_hits = partition_and_score(
             query=query,
             segment=seg,
+            policy=self._policy,
             historical_positions=historical_positions,
-            rrf_k=self._policy.rrf_k,
-            ips_power=self._policy.ips_power,
-            softmax_temp=self._policy.softmax_temperature,
-            bm25_k1=self._policy.bm25_k1,
-            bm25_b=self._policy.bm25_b,
         )
-        status = "OK" if hits else "EMPTY_HIT_SET"
+        substitution_active = (
+            query.urgent
+            and query.allow_substitution
+            and not primary_hits
+            and bool(substitute_hits)
+        )
+        if primary_hits:
+            status = "OK"
+        elif substitution_active:
+            status = "SUBSTITUTE_ONLY"
+        else:
+            status = "EMPTY_HIT_SET"
         output = BatchSearchOutput(
             query_id=query.query_id,
             epoch_id=epoch_id,
             cache_digest=cache_digest,
             cache_hit=False,
             status_code=status,
-            hits=hits,
+            hits=primary_hits,
+            substitute_hits=substitute_hits,
+            substitution_applied=substitution_active,
         )
         if use_cache:
             self._db.run_dml(
@@ -99,6 +111,22 @@ class ColdSlotSearcherService:
                 ),
             )
         return output
+
+    @staticmethod
+    def _deserialize_output(data: dict, cache_hit: bool) -> BatchSearchOutput:
+        """Rebuild a BatchSearchOutput, tolerating pre-substitution cache payload shapes."""
+        return BatchSearchOutput(
+            query_id=data["query_id"],
+            epoch_id=int(data["epoch_id"]),
+            cache_digest=data["cache_digest"],
+            cache_hit=cache_hit,
+            status_code=data["status_code"],
+            hits=tuple(RankedBayHit(**h) for h in data["hits"]),
+            substitute_hits=tuple(
+                SubstituteBayHit(**h) for h in data.get("substitute_hits", [])
+            ),
+            substitution_applied=bool(data.get("substitution_applied", False)),
+        )
 
     def score_padded_batch(
         self,

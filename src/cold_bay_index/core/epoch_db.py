@@ -60,6 +60,19 @@ class ApronPolicy:
         ("CHILLED_2_8C", 1.5, 8.5),
         ("PHARMA_15_25C", 14.0, 25.5),
     )
+    # Maximum |measured_temp_c - target_temp_c| allowed for an urgent-order substitute bay.
+    substitute_temp_tolerance_c: float = 3.0
+    # Direction-aware thermal-zone substitution graph. A frozen shipment may only be moved
+    # toward a colder zone; chilled/pharma cargo may move toward the warmer adjacent zone.
+    zone_substitution_map: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("FROZEN_-18C", ()),
+        ("CHILLED_2_8C", ("FROZEN_-18C", "PHARMA_15_25C")),
+        ("PHARMA_15_25C", ("CHILLED_2_8C",)),
+    )
+    # Down-weight applied to every substitute bay before temperature-deviation scaling.
+    substitute_base_penalty: float = 0.4
+    substitute_deviation_penalty_per_c: float = 0.12
+    substitute_max_penalty: float = 0.85
     epoch_ring_capacity: int = 64
 
     def bounds_for_zone(self, thermal_zone: str) -> tuple[float, float] | None:
@@ -69,8 +82,15 @@ class ApronPolicy:
                 return (low_c, high_c)
         return None
 
+    def allowed_substitute_zones(self, thermal_zone: str) -> tuple[str, ...]:
+        """Look up the direction-aware compatible zones permitted to substitute a target zone."""
+        for zone_name, targets in self.zone_substitution_map:
+            if zone_name == thermal_zone:
+                return tuple(targets)
+        return ()
+
     def policy_digest(self) -> str:
-        """Compute SHA-256 fingerprint of ranking and thermal policy thresholds."""
+        """Compute SHA-256 fingerprint of ranking, thermal, and substitution policy thresholds."""
         return hash_canonical_json(
             {
                 "engine_tag": self.engine_tag,
@@ -81,6 +101,13 @@ class ApronPolicy:
                 "bm25_b": self.bm25_b,
                 "excursion_limit_consecutive": self.excursion_limit_consecutive,
                 "zone_bounds_c": [list(item) for item in self.zone_bounds_c],
+                "substitute_temp_tolerance_c": self.substitute_temp_tolerance_c,
+                "zone_substitution_map": [
+                    [zone, list(targets)] for zone, targets in self.zone_substitution_map
+                ],
+                "substitute_base_penalty": self.substitute_base_penalty,
+                "substitute_deviation_penalty_per_c": self.substitute_deviation_penalty_per_c,
+                "substitute_max_penalty": self.substitute_max_penalty,
                 "epoch_ring_capacity": self.epoch_ring_capacity,
             }
         )
@@ -99,6 +126,15 @@ def load_apron_policy(config_path: str | Path | None = None) -> ApronPolicy:
         (str(k), float(v[0]), float(v[1]))
         for k, v in sorted(raw_bounds.items())
     ) if raw_bounds else ApronPolicy().zone_bounds_c
+    defaults = ApronPolicy()
+    raw_sub_map = raw.get("zone_substitution_map", {})
+    if raw_sub_map:
+        substitution_tuple = tuple(
+            (str(zone), tuple(str(z) for z in targets))
+            for zone, targets in sorted(raw_sub_map.items())
+        )
+    else:
+        substitution_tuple = defaults.zone_substitution_map
     return ApronPolicy(
         engine_tag=str(raw.get("engine_tag", "cold_bay_index-0.1.0")),
         rrf_k=int(raw.get("rrf_k", 60)),
@@ -108,6 +144,22 @@ def load_apron_policy(config_path: str | Path | None = None) -> ApronPolicy:
         bm25_b=float(raw.get("bm25_b", 0.72)),
         excursion_limit_consecutive=int(raw.get("excursion_limit_consecutive", 2)),
         zone_bounds_c=bounds_tuple,
+        substitute_temp_tolerance_c=float(
+            raw.get("substitute_temp_tolerance_c", defaults.substitute_temp_tolerance_c)
+        ),
+        zone_substitution_map=substitution_tuple,
+        substitute_base_penalty=float(
+            raw.get("substitute_base_penalty", defaults.substitute_base_penalty)
+        ),
+        substitute_deviation_penalty_per_c=float(
+            raw.get(
+                "substitute_deviation_penalty_per_c",
+                defaults.substitute_deviation_penalty_per_c,
+            )
+        ),
+        substitute_max_penalty=float(
+            raw.get("substitute_max_penalty", defaults.substitute_max_penalty)
+        ),
         epoch_ring_capacity=int(raw.get("epoch_ring_capacity", 64)),
     )
 

@@ -102,6 +102,8 @@ class ColdBayRouter:
             min_capacity_kg=float(body.get("min_capacity_kg", 0.0)),
             probe_utc=str(body.get("probe_utc", "2026-07-15T10:00:00Z")),
             required_capabilities=tuple(body.get("required_capabilities", [])),
+            urgent=bool(body.get("urgent", False)),
+            allow_substitution=bool(body.get("allow_substitution", False)),
         )
         return int(HTTPStatus.OK), self.wb.searcher.search(spec).to_dict()
 

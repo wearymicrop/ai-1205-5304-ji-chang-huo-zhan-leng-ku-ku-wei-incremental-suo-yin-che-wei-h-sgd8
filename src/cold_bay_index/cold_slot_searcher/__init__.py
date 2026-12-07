@@ -5,6 +5,7 @@ from .contracts import (
     IRMetricReport,
     RankedBayHit,
     SlotQuerySpec,
+    SubstituteBayHit,
 )
 from .service import ColdSlotSearcherService
 
@@ -14,4 +15,5 @@ __all__ = [
     "IRMetricReport",
     "RankedBayHit",
     "SlotQuerySpec",
+    "SubstituteBayHit",
 ]
