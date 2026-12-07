@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cold-bay-index"
+version = "0.1.0"
+description = "Airport cargo cold-storage bay incremental index publisher and thermal-fault revocation rollback engine."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]

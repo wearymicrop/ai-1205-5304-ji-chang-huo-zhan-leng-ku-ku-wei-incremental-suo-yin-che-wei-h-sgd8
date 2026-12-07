@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.git/
+data/
+*.sqlite3
+*.db
+logs/
+test-artifacts/

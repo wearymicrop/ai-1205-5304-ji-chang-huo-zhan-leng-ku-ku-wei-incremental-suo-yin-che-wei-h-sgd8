@@ -1,0 +1,20 @@
+{
+  "telemetry": [
+    {
+      "chiller_unit": "CHILLER-A1",
+      "bay_id": "PEK-C01",
+      "thermal_zone": "CHILLED_2_8C",
+      "temp_c": 10.6,
+      "alarm_code": "OK",
+      "sampled_utc": "2026-07-15T10:00:00Z"
+    },
+    {
+      "chiller_unit": "CHILLER-A1",
+      "bay_id": "PEK-C01",
+      "thermal_zone": "CHILLED_2_8C",
+      "temp_c": 11.9,
+      "alarm_code": "ALM-COMP-TRIP",
+      "sampled_utc": "2026-07-15T10:05:00Z"
+    }
+  ]
+}

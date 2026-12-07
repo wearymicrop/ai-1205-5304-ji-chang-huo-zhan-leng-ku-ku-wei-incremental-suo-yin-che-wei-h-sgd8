@@ -1,0 +1,19 @@
+services:
+  cold-bay-index:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cold_bay_index_5304
+    ports:
+      - "18404:18404"
+    environment:
+      PYTHONPATH: /app/src
+      APRON_EPOCH_DB: /app/data/apron_index.sqlite3
+      APRON_POLICY_FILE: /app/configs/apron_policy.json
+      APRON_HTTP_PORT: "18404"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18404/healthz', timeout=2).read()"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

@@ -1,0 +1,26 @@
+{
+  "degraded_events": [
+    {
+      "seq_no": 201,
+      "bay_id": "PEK-BAD-CAP",
+      "corridor": "PEK-FRA",
+      "thermal_zone": "CHILLED_2_8C",
+      "op_kind": "BAY_OPEN",
+      "measured_temp_c": 4.0,
+      "capacity_kg": -120.0,
+      "valid_from": "2026-07-01T00:00:00Z",
+      "valid_until": "2026-07-02T00:00:00Z"
+    },
+    {
+      "seq_no": 202,
+      "bay_id": "PEK-BAD-WIN",
+      "corridor": "PEK-FRA",
+      "thermal_zone": "CHILLED_2_8C",
+      "op_kind": "BAY_OPEN",
+      "measured_temp_c": 4.0,
+      "capacity_kg": 1500.0,
+      "valid_from": "2026-07-05T00:00:00Z",
+      "valid_until": "2026-07-05T00:00:00Z"
+    }
+  ]
+}

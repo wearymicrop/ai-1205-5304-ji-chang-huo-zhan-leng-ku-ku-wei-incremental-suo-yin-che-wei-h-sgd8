@@ -1,0 +1,15 @@
+{
+  "engine_tag": "cold_bay_index-0.1.0",
+  "rrf_k": 60,
+  "ips_power": 0.45,
+  "softmax_temperature": 1.15,
+  "bm25_k1": 1.4,
+  "bm25_b": 0.72,
+  "excursion_limit_consecutive": 2,
+  "zone_bounds_c": {
+    "FROZEN_-18C": [-25.0, -15.0],
+    "CHILLED_2_8C": [1.5, 8.5],
+    "PHARMA_15_25C": [14.0, 25.5]
+  },
+  "epoch_ring_capacity": 64
+}

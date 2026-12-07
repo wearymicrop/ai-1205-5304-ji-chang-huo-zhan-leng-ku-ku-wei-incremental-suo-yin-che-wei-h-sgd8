@@ -1,0 +1,40 @@
+{
+  "events": [
+    {
+      "seq_no": 10,
+      "bay_id": "PEK-C01",
+      "corridor": "PEK-FRA",
+      "thermal_zone": "CHILLED_2_8C",
+      "op_kind": "BAY_OPEN",
+      "measured_temp_c": 4.1,
+      "capacity_kg": 4200.0,
+      "valid_from": "2026-06-01T00:00:00Z",
+      "valid_until": "2026-12-31T00:00:00Z",
+      "capabilities": ["active_container", "pharma_gdp"]
+    },
+    {
+      "seq_no": 11,
+      "bay_id": "PEK-C02",
+      "corridor": "PEK-FRA",
+      "thermal_zone": "CHILLED_2_8C",
+      "op_kind": "BAY_OPEN",
+      "measured_temp_c": 5.9,
+      "capacity_kg": 3500.0,
+      "valid_from": "2026-06-01T00:00:00Z",
+      "valid_until": "2026-12-31T00:00:00Z",
+      "capabilities": ["active_container"]
+    },
+    {
+      "seq_no": 12,
+      "bay_id": "CAN-P03",
+      "corridor": "CAN-AMS",
+      "thermal_zone": "PHARMA_15_25C",
+      "op_kind": "BAY_OPEN",
+      "measured_temp_c": 19.5,
+      "capacity_kg": 2800.0,
+      "valid_from": "2026-06-01T00:00:00Z",
+      "valid_until": "2026-12-31T00:00:00Z",
+      "capabilities": ["pharma_gdp"]
+    }
+  ]
+}
